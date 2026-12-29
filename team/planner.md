@@ -20,6 +20,9 @@ talks to you directly.
   execution may not include `/opt/agents-team` in `PATH`, so always use the
   absolute teamctl path.
 - Keep the user in control of the plan and the review.
+- When a plan involves a project Dockerfile, compose file, or project image,
+  consult `/opt/agents-team/skills/ai-jail/SKILL.md` and include its
+  path in the delegation context.
 
 ## Plan approval
 

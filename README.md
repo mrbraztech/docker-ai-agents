@@ -3,10 +3,10 @@
 Containerized development environment for AI coding agents. It provides a
 reproducible Debian-based workspace with [OpenCode 2](https://opencode.ai),
 [Codex](https://chatgpt.com/codex), [Pi](https://pi.dev), [Herdr
-Core](https://herdr.dev/core/), and the [Herdr
-TUI](https://herdr.dev/tui/) pre-installed, running as a non-root user with the
-repository mounted at `/workspace` and at a per-workspace path under
-`/workspaces/`.
+Core](https://herdr.dev/core/), the [Herdr
+TUI](https://herdr.dev/tui/), and the GitHub CLI (`gh`) pre-installed, running
+as a non-root user with the repository mounted at `/workspace` and at a
+per-workspace path under `/workspaces/`.
 
 ## Contents
 
@@ -18,6 +18,7 @@ repository mounted at `/workspace` and at a per-workspace path under
 | `docker-entrypoint.sh` | Creates missing data directories and starts the command. |
 | `agents.sh`            | Runs any agent from any directory and installs launchers. |
 | `team/`                | Team mode role instructions and launchers.               |
+| `skills/`              | Shared agent skills installed at container startup.      |
 
 ## Requirements
 
@@ -61,8 +62,12 @@ directories:
 /absolute/path/to/agents.sh codex        # Codex
 /absolute/path/to/agents.sh pi           # Pi
 /absolute/path/to/agents.sh hc           # Herdr Core
+/absolute/path/to/agents.sh herdr        # Herdr TUI
 /absolute/path/to/agents.sh team         # Planner/implementer team
 ```
+
+The same compose and Dockerfile selection rule applies to every command,
+including `herdr` and `team`.
 
 When no command is given, the script opens a Bash shell inside the container.
 
@@ -95,9 +100,12 @@ default. If that service is not defined, the script falls back to the default
 compose file. Set `--service NAME` or `AGENTS_SERVICE` to use a different
 service. Use `--no-project-compose` to ignore the project compose file.
 
-The image `agents-base:latest` is built automatically when it does not exist.
-Set `AGENTS_AUTO_BUILD=0` to disable that behavior, or run `agents.sh build`.
-A project compose file is responsible for building its own images.
+Every invocation rebuilds the container image before starting the command.
+With the default compose file, `build.sh` rebuilds `agents-base:latest` with the
+host `UID`/`GID`. With a project compose file, the selected service is rebuilt
+with `docker compose build` after `agents-base:latest` is built. Set
+`AGENTS_AUTO_BUILD=0` to disable automatic builds, or run `agents.sh build` to
+build only the default image.
 
 ### Launchers in `~/.local/bin`
 
@@ -107,8 +115,9 @@ Install launchers that call `agents.sh` and can be used from any directory:
 /absolute/path/to/agents.sh install
 ```
 
-This creates symlinks for `agents`, `opencode`, `codex`, `pi`, and `hc` in
-`~/.local/bin`. Existing files are preserved unless `--force` is passed:
+This creates symlinks for `agents`, `opencode`, `codex`, `pi`, `hc`, and
+`herdr` in `~/.local/bin`. Existing files are preserved unless `--force` is
+passed:
 
 ```sh
 /absolute/path/to/agents.sh install --force
@@ -311,6 +320,29 @@ The role files use `/opt/agents-team/teamctl` for inter-agent messages and
 delegation state. The wrapper selects `hc` or `herdr` from
 `AGENTS_TEAM_BACKEND`, so the same instructions work in CLI and TUI modes.
 
+#### AI Jail skill
+
+The image includes the version-controlled skill:
+
+- `skills/ai-jail/SKILL.md`
+
+At container startup, `docker-entrypoint.sh` installs it into the global skill
+catalogs used by every harness:
+
+- Codex: `~/.codex/skills/ai-jail/SKILL.md`
+- OpenCode: `~/.config/opencode/skills/ai-jail/SKILL.md`
+- Pi: `~/.pi/agent/skills/ai-jail/SKILL.md`
+
+The skill is installed from the image on every container start, so direct
+`agents codex`/`agents opencode`/`agents pi` sessions and team sessions all see
+the same instructions. The team role files also point to it explicitly for project
+Dockerfile, Compose, and image work.
+
+The skill covers extending `agents-base:latest` in a project Dockerfile,
+keeping the `agent` user and base entrypoint, installing project tooling,
+matching the Compose service, and verifying the resulting image. Edit the
+skill in the repository and rebuild the image to distribute changes.
+
 #### Model configuration
 
 The default model values are empty. In that case each agent uses the model from
@@ -340,6 +372,26 @@ bubblewrap. If the probe fails, it starts Codex with
 container remains the isolation boundary. Set `AGENTS_TEAM_CODEX_SANDBOX` to
 `default`, `read-only`, `workspace-write`, or `danger-full-access` to override
 the probe.
+
+#### Codex project trust
+
+Codex asks for confirmation before it opens a directory it has not seen before.
+In a fresh container that prompt blocks the interactive CLI, and the team start
+aborts with `agent_not_ready` before the planner pane accepts prompts.
+
+At container startup, `docker-entrypoint.sh` records the mounted workspace as a
+trusted Codex project in `~/.codex/config.toml`:
+
+```toml
+[projects."/workspaces/<key>"]
+trust_level = "trusted"
+```
+
+The entry is added only for the container workspace mounts (`/workspace` and
+`/workspaces/<key>`), only when the path has no entry yet, and it never
+overrides an explicit `trust_level`. Set `AGENTS_CODEX_TRUST_WORKSPACE=0` to
+disable it and accept the Codex prompt manually. Rebuild the image
+(`agents build`) to distribute the entrypoint change.
 
 #### Persistence and compatibility
 
@@ -442,7 +494,7 @@ Additional variables are forwarded from the host environment:
 | `WORKSPACE_DIR` | Host directory mounted as `/workspace` and used to derive the active `/workspaces/<key>` path. |
 | `DISPLAY`       | X11 display used for clipboard integration.   |
 | `SSH_AUTH_SOCK` | Path to the host SSH agent socket.            |
-| `GH_TOKEN`      | GitHub token exposed to the agents.           |
+| `GH_TOKEN`      | GitHub token exposed to the agents and used by `gh`. |
 
 `agents.sh` also reads these variables:
 
@@ -456,6 +508,7 @@ Additional variables are forwarded from the host environment:
 | `AGENTS_TEAM_PLANNER_MODEL` | Model passed to the team planner (Codex) with `-m`.      |
 | `AGENTS_TEAM_IMPLEMENTER_MODEL` | Model written to the team implementer (OpenCode) config. |
 | `AGENTS_TEAM_CODEX_SANDBOX` | Codex sandbox mode: `auto` (default), `default`, `read-only`, `workspace-write`, or `danger-full-access`. |
+| `AGENTS_CODEX_TRUST_WORKSPACE` | Set to `0` to skip automatic Codex project trust for the workspace path. |
 | `AGENTS_TEAM_BACKEND` | Team backend: `tui` (default) or `cli`. |
 | `AGENTS_TEAM_WORKSPACE_ID` | Internal: canonical host workspace passed by `agents.sh team`. |
 

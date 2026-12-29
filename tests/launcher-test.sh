@@ -34,6 +34,10 @@ if [ "${1:-}" = "compose" ]; then
             printf 'workspace\n'
             exit 0
             ;;
+        *" config "*)
+            printf 'services:\n  workspace:\n    build:\n      context: .\n'
+            exit 0
+            ;;
     esac
     exit 0
 fi
@@ -48,6 +52,7 @@ STUB
 chmod 0755 "${bin}/docker"
 
 ln -s "${repo_dir}/agents.sh" "${bin}/agents"
+ln -s "${repo_dir}/agents.sh" "${bin}/herdr"
 
 export PATH="${bin}:${PATH}"
 export HOME="${home}"
@@ -82,18 +87,30 @@ expect_no_log() {
 }
 
 run_agents "${repo_dir}/agents.sh"
-expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} workspace bash"
+expect_log "build --build-arg UID="
+expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} -e AGENTS_CODEX_TRUST_WORKSPACE=1 workspace bash"
 
 run_agents "${repo_dir}/agents.sh" opencode --version
-expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} workspace opencode --standalone --version"
+expect_log "build --build-arg UID="
+expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} -e AGENTS_CODEX_TRUST_WORKSPACE=1 workspace opencode --standalone --version"
 
 run_agents "${repo_dir}/agents.sh" codex --version
-expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} workspace codex --version"
+expect_log "build --build-arg UID="
+expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} -e AGENTS_CODEX_TRUST_WORKSPACE=1 workspace codex --version"
 
 run_agents "${repo_dir}/agents.sh" hc --version
-expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} workspace hc --version"
+expect_log "build --build-arg UID="
+expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} -e AGENTS_CODEX_TRUST_WORKSPACE=1 workspace hc --version"
 
-team_prefix="run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} -e AGENTS_TEAM_WORKSPACE_ID=${project} -e AGENTS_TEAM_WORKSPACE=${container_workspace} -e AGENTS_TEAM_BACKEND=tui -e AGENTS_TEAM_CODEX_SANDBOX=auto workspace /opt/agents-team/team.sh"
+run_agents "${repo_dir}/agents.sh" herdr --version
+expect_log "build --build-arg UID="
+expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} -e AGENTS_CODEX_TRUST_WORKSPACE=1 workspace herdr --version"
+
+run_agents "${bin}/herdr" --version
+expect_log "build --build-arg UID="
+expect_log "run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} -e AGENTS_CODEX_TRUST_WORKSPACE=1 workspace herdr --version"
+
+team_prefix="run --rm --workdir ${container_workspace} --volume ${project}:${container_workspace} -e AGENTS_TEAM_WORKSPACE_ID=${project} -e AGENTS_TEAM_WORKSPACE=${container_workspace} -e AGENTS_TEAM_BACKEND=tui -e AGENTS_TEAM_CODEX_SANDBOX=auto -e AGENTS_CODEX_TRUST_WORKSPACE=1 workspace /opt/agents-team/team.sh"
 
 run_agents "${repo_dir}/agents.sh" team
 expect_log "$team_prefix"
@@ -116,5 +133,37 @@ if run_agents "${repo_dir}/agents.sh" team --fresh extra >/dev/null 2>&1; then
     fail "team mode accepted an argument after --fresh"
 fi
 expect_no_log "$team_prefix --fresh"
+
+project_compose="${tmp}/project-compose"
+mkdir -p "$project_compose"
+cat >"${project_compose}/compose.yaml" <<'YAML'
+services:
+  workspace:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: project-agents:latest
+YAML
+
+run_agents_in() {
+    dir=$1
+    shift
+    : >"${log}"
+    (
+        cd "$dir"
+        "$@"
+    )
+}
+
+run_agents_in "$project_compose" "${repo_dir}/agents.sh" herdr --version
+expect_log "build --build-arg UID="
+expect_log "compose -f ${project_compose}/compose.yaml --project-directory ${project_compose} build workspace"
+expect_log "compose -f ${project_compose}/compose.yaml --project-directory ${project_compose} run --rm"
+expect_log "workspace herdr --version"
+
+run_agents_in "$project_compose" env AGENTS_AUTO_BUILD=0 "${repo_dir}/agents.sh" herdr --version
+expect_no_log "build --build-arg UID="
+expect_no_log "build workspace"
+expect_log "run --rm"
 
 printf 'launcher tests passed\n'

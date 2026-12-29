@@ -7,12 +7,15 @@ set -euo pipefail
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 sh -n "${repo_dir}/agents.sh"
+bash -n "${repo_dir}/docker-entrypoint.sh"
 bash -n "${repo_dir}/team/team.sh"
 bash -n "${repo_dir}/team/tui.sh"
 bash -n "${repo_dir}/team/teamctl"
 bash -n "${repo_dir}/tests/launcher-test.sh"
 bash -n "${repo_dir}/tests/team-test.sh"
 bash -n "${repo_dir}/tests/tui-test.sh"
+bash -n "${repo_dir}/tests/skill-test.sh"
+bash -n "${repo_dir}/tests/codex-trust-test.sh"
 
 for role in planner implementer; do
     file="${repo_dir}/team/${role}.md"
@@ -48,5 +51,7 @@ fi
 "${repo_dir}/tests/launcher-test.sh"
 "${repo_dir}/tests/team-test.sh"
 "${repo_dir}/tests/tui-test.sh"
+"${repo_dir}/tests/skill-test.sh"
+"${repo_dir}/tests/codex-trust-test.sh"
 
 printf 'all checks passed\n'

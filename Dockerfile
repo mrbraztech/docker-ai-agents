@@ -28,6 +28,21 @@ RUN apt-get update \
         bubblewrap \
     && rm -rf /var/lib/apt/lists/*
 
+# GitHub CLI: not packaged in Debian bookworm, so use the official repository.
+RUN set -eux; \
+    install -d -m 0755 /etc/apt/keyrings; \
+    curl -fsSL \
+        https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+        -o /etc/apt/keyrings/githubcli-archive-keyring.gpg; \
+    chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg; \
+    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main\n' \
+        "$(dpkg --print-architecture)" \
+        >/etc/apt/sources.list.d/github-cli.list; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends gh; \
+    rm -rf /var/lib/apt/lists/*; \
+    gh --version
+
 # Node.js is required by Pi.
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
@@ -88,6 +103,8 @@ RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 
 # Team mode: role instructions and the CLI/TUI launchers.
 COPY team/ /opt/agents-team/
+# Shared skills installed into the harness skill catalogs at container start.
+COPY skills/ /opt/agents-team/skills/
 RUN chmod 0755 /opt/agents-team/team.sh \
         /opt/agents-team/tui.sh \
         /opt/agents-team/teamctl \

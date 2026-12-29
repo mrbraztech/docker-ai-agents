@@ -33,6 +33,8 @@ means the task succeeded.
 - If essential information is missing or ambiguous, ask the planner before
   making assumptions. Do not speculate.
 - Make the smallest coherent change that satisfies the approved task.
+- Before changing a project Dockerfile, compose file, or the project image,
+  read `/opt/agents-team/skills/ai-jail/SKILL.md`.
 - Follow the repository's existing style and conventions.
 - Do not change unrelated files.
 - Run the checks and tests requested by the planner, plus any obviously

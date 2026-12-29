@@ -38,6 +38,7 @@ Commands:
   codex                 Run Codex.
   pi                    Run Pi.
   hc                    Run Herdr Core.
+  herdr                 Run the Herdr TUI.
   team                  Start or reattach the planner/implementer team.
   team --cli            Use the CLI console instead of the Herdr TUI.
   team --fresh          Start new team conversations without deleting history.
@@ -78,6 +79,7 @@ Examples:
   agents
   agents opencode
   agents codex --version
+  agents herdr
   agents team
   agents team --cli
   agents team --fresh
@@ -139,7 +141,7 @@ find_compose_up() {
 
 build_default_image() {
     printf 'agents: building the default image\n' >&2
-    (CDPATH= cd -- "$REPO_DIR" && sh ./build.sh) || die "failed to build the default image"
+    (CDPATH= cd -- "$REPO_DIR" && ./build.sh) || die "failed to build the default image"
 }
 
 ensure_default_image() {
@@ -147,12 +149,71 @@ ensure_default_image() {
         return 0
     fi
 
-    if [ "${AGENTS_AUTO_BUILD:-1}" = "0" ]; then
-        die "image agents-base:latest not found; run build.sh or 'agents build'"
+    die "image agents-base:latest not found; run build.sh or 'agents build'"
+}
+
+service_has_build() {
+    config=$(docker compose \
+        -f "$compose_file" \
+        --project-directory "$compose_dir" \
+        config 2>/dev/null) || return 1
+
+    printf '%s\n' "$config" | awk -v service="$service" '
+        /^services:/ {
+            in_services = 1
+            next
+        }
+        /^[^[:space:]#]/ {
+            in_services = 0
+        }
+        in_services && /^  [^[:space:]#][^:]*:/ {
+            current = $1
+            sub(/:$/, "", current)
+            if (current == service && /[[:space:]]build:/) {
+                found = 1
+            }
+            next
+        }
+        in_services && current == service && /^    build:/ {
+            found = 1
+        }
+        END {
+            exit(found ? 0 : 1)
+        }
+    '
+}
+
+build_compose_service() {
+    service_has_build || return 0
+
+    printf 'agents: building service %s\n' "$service" >&2
+    docker compose \
+        -f "$compose_file" \
+        --project-directory "$compose_dir" \
+        build "$service" || die "failed to build service $service"
+}
+
+build_before_start() {
+    if [ "$build_requested" -eq 1 ]; then
+        build_default_image
     fi
 
-    warn "image agents-base:latest not found; building it now"
-    build_default_image
+    if [ "${AGENTS_AUTO_BUILD:-1}" = "0" ]; then
+        if [ "$compose_from_project" -eq 0 ] &&
+            [ "$compose_file" = "$DEFAULT_COMPOSE" ]; then
+            ensure_default_image
+        fi
+        return 0
+    fi
+
+    if [ "$build_requested" -ne 1 ]; then
+        build_default_image
+    fi
+
+    if [ "$compose_from_project" -eq 1 ] ||
+        [ "$compose_file" != "$DEFAULT_COMPOSE" ]; then
+        build_compose_service
+    fi
 }
 
 ensure_host_dirs() {
@@ -212,7 +273,7 @@ install_launchers() {
 
     mkdir -p "$bin_dir" || die "could not create $bin_dir"
 
-    for name in agents opencode codex pi hc; do
+    for name in agents opencode codex pi hc herdr; do
         target=$bin_dir/$name
 
         if [ -L "$target" ]; then
@@ -246,7 +307,7 @@ resolve_self
 # Launchers are plain pass-throughs: every argument goes to the harness.
 launcher_command=
 case $PROG_NAME in
-    opencode | codex | pi | hc | bash | sh)
+    opencode | codex | pi | hc | herdr | bash | sh)
         launcher_command=$PROG_NAME
         ;;
 esac
@@ -528,11 +589,7 @@ export DISPLAY GH_TOKEN AGENTS_TEAM_PLANNER_MODEL AGENTS_TEAM_IMPLEMENTER_MODEL 
 
 ensure_host_dirs
 
-if [ "$build_requested" -eq 1 ]; then
-    build_default_image
-elif [ "$compose_from_project" -eq 0 ]; then
-    ensure_default_image
-fi
+build_before_start
 
 if [ "$team_mode" -eq 1 ]; then
     # The canonical host path distinguishes workspaces that are all mounted at
@@ -547,6 +604,7 @@ if [ "$team_mode" -eq 1 ]; then
         -e "AGENTS_TEAM_WORKSPACE=$container_workspace" \
         -e "AGENTS_TEAM_BACKEND=$team_backend" \
         -e "AGENTS_TEAM_CODEX_SANDBOX=$AGENTS_TEAM_CODEX_SANDBOX" \
+        -e "AGENTS_CODEX_TRUST_WORKSPACE=${AGENTS_CODEX_TRUST_WORKSPACE:-1}" \
         "$service" "$command" "$@"
 fi
 
@@ -556,4 +614,5 @@ exec docker compose \
     run --rm \
     --workdir "$container_workspace" \
     --volume "$workspace_dir:$container_workspace" \
+    -e "AGENTS_CODEX_TRUST_WORKSPACE=${AGENTS_CODEX_TRUST_WORKSPACE:-1}" \
     "$service" "$command" "$@"
